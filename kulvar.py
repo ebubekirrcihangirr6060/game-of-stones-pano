@@ -74,6 +74,15 @@ CSS = (
     ".chip-done{background:var(--green);color:#fff}.chip-startable{background:var(--blue);color:#fff}"
     ".chip-waiting{background:var(--bg);color:var(--muted);border:1px solid var(--bd)}"
     ".deps{font-size:13px;color:var(--muted);line-height:1.3}"
+    ".extra-box{margin-top:28px;padding:14px 16px;background:var(--surf);border:1px solid var(--bd);"
+    "border-radius:10px;color:var(--muted)}"
+    ".extra-box h2{margin:0 0 6px;font-size:17px;font-weight:800;line-height:1.2}"
+    ".extra-note{margin:0 0 12px;font-size:14px;color:var(--muted)}"
+    ".extra-list{margin:0;padding:0;list-style:none;display:grid;gap:6px}"
+    ".extra-list li{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;font-size:14px;"
+    "padding:4px 0;border-top:1px solid var(--bd)}"
+    ".extra-list li:first-child{border-top:none}"
+    ".extra-list .chip{font-size:12px;padding:1px 7px}"
     "footer{margin-top:32px;padding-top:16px;border-top:1px solid var(--bd);font-size:14px;"
     "color:var(--muted);display:flex;flex-wrap:wrap;gap:8px 18px;justify-content:space-between}"
     "@media(max-width:480px){.wrap{padding:18px 12px 32px}.lane-user{margin-left:0}.card{flex-basis:210px}}"
@@ -136,16 +145,27 @@ def build_html(tasks, issues, times):
     updated_text = f"{now.day} {AYLAR[now.month]} {now.year} {now:%H:%M}"
 
     closed_ids = {tid for tid, iss in issues.items() if iss.get("state") == "CLOSED"}
+    extra_ids = {
+        tid for tid, iss in issues.items()
+        if any(lbl.get("name") == "ekstra-iyilestirme" for lbl in iss.get("labels", []))
+    }
+    core_tasks = [t for t in tasks if t["id"] not in extra_ids]
+    extra_tasks = sorted(
+        (t for t in tasks if t["id"] in extra_ids),
+        key=lambda t: (int(m.group(1)), t["id"]) if (m := re.search(r"(\d+)", t["id"])) else (0, t["id"]),
+    )
     lane_users = {role: user for _, role, _, user in LANES}
     ref_of = lambda tid: f"#{issues[tid]['number']}" if tid in issues else tid
 
     done_nums, startable_list, enriched = [], [], {}
-    counts = {"done": 0, "startable": 0, "waiting": 0}
-    for t in tasks:
+    counts = {"done": 0, "startable": 0, "waiting": 0, "extra": len(extra_tasks)}
+    for t in core_tasks:
         tid = t["id"]
-        st = "done" if tid in closed_ids else (
-            "startable" if all(dep in closed_ids for dep in t.get("bagimli", [])) else "waiting"
-        )
+        open_dep_ids = [
+            dep for dep in t.get("bagimli", [])
+            if dep in issues and dep not in extra_ids and dep not in closed_ids
+        ]
+        st = "done" if tid in closed_ids else ("startable" if not open_dep_ids else "waiting")
         counts[st] += 1
         iss = issues.get(tid, {})
         info = {
@@ -153,7 +173,7 @@ def build_html(tasks, issues, times):
             "url": iss.get("url", f"{REPO_URL}/issues"),
             "crit": any(lbl.get("name") == "kritik-yol" for lbl in iss.get("labels", [])),
             "time": times.get(tid, ""),
-            "open_deps": [ref_of(dep) for dep in t.get("bagimli", []) if dep not in closed_ids],
+            "open_deps": [ref_of(dep) for dep in open_dep_ids],
         }
         enriched[tid] = info
         if st == "done" and "number" in iss:
@@ -176,7 +196,7 @@ def build_html(tasks, issues, times):
     lanes_html = []
     for letter, role, desc, user in LANES:
         role_tasks = sorted(
-            (enriched[t["id"]] for t in tasks if t["sorumlu"] == role),
+            (enriched[t["id"]] for t in core_tasks if t["sorumlu"] == role),
             key=lambda x: (x["task"]["son_tarih"], x["time"], x["task"]["id"]),
         )
         cards = []
@@ -204,8 +224,25 @@ def build_html(tasks, issues, times):
             f'<div class="cards">{"".join(cards)}</div></section>'
         )
 
+    if extra_tasks:
+        extra_items = []
+        for t in extra_tasks:
+            tid = t["id"]
+            iss = issues.get(tid, {})
+            url = iss.get("url", f"{REPO_URL}/issues")
+            done_chip = '<span class="chip chip-done">Bitti</span>' if tid in closed_ids else ""
+            extra_items.append(
+                f'<li><a class="issue-link" href="{escape(url, True)}">{escape(ref_of(tid))}</a>'
+                f'<span>{escape(t["baslik"])}</span>'
+                f'<span class="role-tag">· {escape(t["sorumlu"])} {escape(lane_users.get(t["sorumlu"], ""))}</span>'
+                f"{done_chip}</li>"
+            )
+        extra_body = f'<ul class="extra-list">{"".join(extra_items)}</ul>'
+    else:
+        extra_body = '<p class="extra-note">Şu an ekstra iyileştirme görevi yok.</p>'
+
     deadline_cls = ' class="deadline-urgent"' if urgent else ""
-    total = len(tasks)
+    total = len(core_tasks)
     html = (
         '<!DOCTYPE html>\n<html lang="tr">\n<head>\n<meta charset="utf-8">\n'
         '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
@@ -217,7 +254,7 @@ def build_html(tasks, issues, times):
         f"<style>{CSS}</style>\n</head>\n<body>\n<div class=\"wrap\">\n  <header>\n"
         '    <p class="sub">T3 Gemstone Challenge-1 · Edge AI</p>\n'
         '    <h1>Game of Stones görev kulvarları</h1>\n'
-        '    <p class="lead">Her kişi kendi kulvarında görevleri soldan sağa, sırayla yapar. Bekleyen bir görev, bağlı olduğu görevler bitince başlanabilir olur.</p>\n'
+        '    <p class="lead">Her kişi kendi kulvarında görevleri soldan sağa, sırayla yapar. Panoda yalnızca 20 Aralık çekirdek teslimi için gereken görevler var; bir görevi bitirince GitHub issue\'sunu kapat, pano 10-15 dakikada güncellenir.</p>\n'
         f'    <div class="summary">'
         f'<span><strong>Bitti:</strong> {escape(done_str)}</span>'
         f'<span><strong>Hemen başlanabilir:</strong> {counts["startable"]}</span>'
@@ -228,6 +265,9 @@ def build_html(tasks, issues, times):
         '</div>\n  </header>\n'
         f'  <section class="start-box"><h2>Şimdi başlanabilecekler</h2>{start_body}</section>\n'
         f'  <main>{"".join(lanes_html)}</main>\n'
+        '  <section class="extra-box"><h2>Ekstra iyileştirmeler (vakit kalırsa)</h2>'
+        '<p class="extra-note">Çekirdek teslim için zorunlu değil; çekirdek görevler bunları beklemez. İlk 10\'a kalırsak final döneminde yapılır.</p>'
+        f'{extra_body}</section>\n'
         f'  <footer><span><a href="{REPO_URL}">GitHub deposu</a> · <a href="{REPO_URL}/milestones">Kilometre taşları</a></span>'
         '<span>Bu sayfa GitHub issue durumlarından üretilir.</span></footer>\n'
         "</div>\n</body>\n</html>\n"
@@ -241,7 +281,8 @@ def main():
     OUT_HTML.write_text(html, encoding="utf-8", newline="\n")
     print(
         f"Üretildi: {OUT_HTML.name} | Bitti: {counts['done']}, "
-        f"Hemen başlanabilir: {counts['startable']}, Bekliyor: {counts['waiting']}"
+        f"Hemen başlanabilir: {counts['startable']}, Bekliyor: {counts['waiting']}, "
+        f"Ekstra: {counts['extra']}"
     )
 
 
