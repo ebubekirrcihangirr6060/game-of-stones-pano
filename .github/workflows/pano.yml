@@ -1,0 +1,39 @@
+name: Pano
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: true
+jobs:
+  pano:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.yayin.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: ebubekirrcihangirr6060/challenge-01
+          path: kaynak
+          sparse-checkout: takimlar/game-of-stones/docs
+      - name: Panoyu uret
+        run: mkdir -p site && python3 kulvar.py
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KULVAR_DOCS: kaynak/takimlar/game-of-stones/docs
+          KULVAR_OUT: site/index.html
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - id: yayin
+        uses: actions/deploy-pages@v4
